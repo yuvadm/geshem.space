@@ -4,7 +4,7 @@ import { Map } from "./Map";
 import { Slider } from "./Slider";
 import { DateTime } from "./Datetime";
 
-import { IMAGES_BASE_URL, PLAYBACK_HOURS, PLAYBACK_SLOTS } from "../config";
+import { PLAYBACK_HOURS } from "../config";
 
 interface GeshemProps {
   date?: string;
@@ -17,14 +17,22 @@ export function Geshem({ date }: GeshemProps) {
     (typeof window !== 'undefined' ? new URL(window.location.toString()).searchParams.get("history") : null) ||
     undefined
   );
-  const [slider, setSlider] = useState(0);
+  // null follows the newest frame; otherwise keep the selected image as the list rolls.
+  const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const latest = Math.max(0, images.length - 1);
+  const slider = selectedImage === null ? latest : Math.max(0, images.indexOf(selectedImage));
 
   useEffect(() => {
-    const fetchImages = async () =>
-      fetch(`/imgs/`)
-        .then(res => res.json())
-        .then(data => (data as any).images.map((img: any) => img.path))
-        .then(setImages);
+    const fetchImages = async () => {
+      try {
+        const res = await fetch('/imgs/');
+        if (!res.ok) throw new Error(`Radar index returned ${res.status}`);
+        const data = await res.json() as { images: { path: string }[] };
+        setImages(data.images.map(img => img.path));
+      } catch (error) {
+        console.error('Could not refresh radar frames:', error);
+      }
+    };
 
     const buildPlayback = async () => {
       const date = playback;
@@ -55,25 +63,15 @@ export function Geshem({ date }: GeshemProps) {
     };
   }, [playback]);
 
-  // Update slider to point to the latest image when images change
-  useEffect(() => {
-    if (images.length > 0) {
-      setSlider(prevSlider => {
-        const maxIndex = playback ? PLAYBACK_SLOTS : images.length - 1;
-        // If this is the first load (slider is 0) or if slider is out of bounds, set to max
-        if (prevSlider === 0 || prevSlider > maxIndex) {
-          return maxIndex;
-        }
-        return prevSlider;
-      });
-    }
-  }, [images.length, playback]);
-
   return (
     <>
       <Map images={images} slider={slider} />
       <DateTime images={images} slider={slider} />
-      <Slider slider={slider} playback={playback} setSlider={setSlider} imageCount={images.length} />
+      <Slider
+        slider={slider}
+        max={latest}
+        setSlider={index => setSelectedImage(index === latest ? null : images[index] ?? null)}
+      />
     </>
   );
 }
