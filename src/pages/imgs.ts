@@ -9,6 +9,16 @@ interface CloudflareEnv {
 
 export const GET: APIRoute = async ({ locals }) => {
   try {
+    if (import.meta.env.DEV && import.meta.env.MODE === 'live-radar') {
+      const upstream = await fetch('https://geshem.space/imgs/');
+      if (!upstream.ok) {
+        return Response.json({ images: [], error: 'Live radar index unavailable' }, { status: 502 });
+      }
+
+      // Send fresh headers: fetch already decoded the upstream response body.
+      return Response.json(await upstream.json(), { headers: { 'Cache-Control': 'no-store' } });
+    }
+
     const env = (locals as any).runtime?.env;
 
     if (!env?.IMGS_BUCKET) {

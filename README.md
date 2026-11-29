@@ -4,26 +4,24 @@
 
 An interactive rain radar clone running on Mapbox GL, see it live at: [https://geshem.space](https://geshem.space)
 
-The entire service is served off of static assets located in S3 buckets:
+Astro serves the site on Cloudflare Workers. A scheduled Worker downloads IMS radar frames into R2, and `/imgs/` lists recent frames.
 
-- A static main index page, React-based JS bundle and other static assets that are uploaded upon deploy
-- Radar images that are collected and indexed every minute by a Python recurring task running on AWS Lambda
+## Local development
 
-For some architectural notes on the deployment process go read https://yuv.al/blog/an-architecture-for-periodically-updating-static-websites/
-
-## Prerequisites
-
-- Node.js
-- NPM
-
-## Dev
-
-Install dependencies and run dev server:
+Use Node.js 22 LTS or newer and install from the lockfile:
 
 ```bash
-$ npm install
-$ npm run dev
+npm ci
+npm run dev
 ```
+
+Open [localhost:4321](http://localhost:4321). The local R2 bucket starts empty, so the homepage may show only the basemap. For radar development, either open [an archived date](http://localhost:4321/history/20251004) or start the opt-in live mode instead:
+
+```bash
+npm run dev:live
+```
+
+Live mode fetches the public production frame list server-side and displays the real IMS radar frames. It needs no Cloudflare credentials, never writes to production, and is disabled in production builds. Run `npm run build` to check the Worker build before deploying.
 
 ### Deploy
 
