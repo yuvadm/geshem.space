@@ -3,11 +3,18 @@ import mapboxgl from 'mapbox-gl';
 
 import {
   MAPBOX_ACCESS_TOKEN,
-  IMAGE_COORDINATES,
   IMAGES_BASE_URL
 } from "../config";
 
 import "mapbox-gl/dist/mapbox-gl.css";
+
+// IMS RadarSatellite viewer bounds for IMSRadar4GIS, clockwise from top left.
+const IMS_RADAR_COORDINATES: mapboxgl.ImageSourceSpecification["coordinates"] = [
+  [31.7662931774178858, 34.5318966003582659],
+  [37.864813247553009, 34.5318966003582659],
+  [37.864813247553009, 29.4468656950938161],
+  [31.7662931774178858, 29.4468656950938161]
+];
 
 interface MapProps {
   slider: number;
@@ -65,7 +72,7 @@ export function Map({ slider, images }: MapProps) {
         map.current?.addSource(`source-${img}`, {
           type: "image",
           url: `${IMAGES_BASE_URL}/${img}`,
-          coordinates: IMAGE_COORDINATES
+          coordinates: IMS_RADAR_COORDINATES
         });
         map.current?.addLayer({
           id: `layer-${img}`,
