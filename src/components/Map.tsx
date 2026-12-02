@@ -88,7 +88,8 @@ export function Map({ slider, images, product }: MapProps) {
         type: "raster",
         paint: {
           "raster-opacity": 0,
-          "raster-opacity-transition": { duration: 0 }
+          "raster-opacity-transition": { duration: 0, delay: 0 },
+          "raster-fade-duration": 0
         }
       });
       frameLayers.current.add(img);
