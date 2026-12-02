@@ -1,16 +1,23 @@
+import type { Runtime } from '@astrojs/cloudflare';
 import type { APIRoute } from 'astro';
 import { DateTime } from 'luxon';
+import { IMAGES_BASE_URL } from '../config';
+import { productFromFilename, type RadarProduct } from '../radar';
 
 export const prerender = false;
 
-interface CloudflareEnv {
-  IMGS_BUCKET: R2Bucket;
-}
-
-export const GET: APIRoute = async ({ locals }) => {
+export const GET: APIRoute = async ({ locals, url }) => {
   try {
+    const archiveDate = url.searchParams.get('date');
+    if (archiveDate !== null && (!/^\d{8}$/.test(archiveDate) ||
+      !DateTime.fromFormat(archiveDate, 'yyyyMMdd', { zone: 'utc' }).isValid)) {
+      return Response.json({ error: 'Expected a UTC date in YYYYMMDD format' }, { status: 400 });
+    }
+
     if (import.meta.env.DEV && import.meta.env.MODE === 'live-radar') {
-      const upstream = await fetch('https://geshem.space/imgs/');
+      const upstreamUrl = new URL('https://geshem.space/imgs/');
+      if (archiveDate) upstreamUrl.searchParams.set('date', archiveDate);
+      const upstream = await fetch(upstreamUrl);
       if (!upstream.ok) {
         return Response.json({ images: [], error: 'Live radar index unavailable' }, { status: 502 });
       }
@@ -19,93 +26,43 @@ export const GET: APIRoute = async ({ locals }) => {
       return Response.json(await upstream.json(), { headers: { 'Cache-Control': 'no-store' } });
     }
 
-    const env = (locals as any).runtime?.env;
+    const bucket = (locals as Partial<Runtime<Env>>).runtime?.env.IMGS_BUCKET;
+    if (!bucket) return new Response('R2 bucket not configured', { status: 500 });
 
-    if (!env?.IMGS_BUCKET) {
-      return new Response('R2 bucket not configured', { status: 500 });
-    }
-
-    const bucket = env.IMGS_BUCKET;
-
-    // Get images from the last hour
     const now = DateTime.utc();
-    const oneHourAgo = now.minus({ hours: 1 });
-
-    // Search from 6 hours ago to have a buffer in case some images are missing
-    const sixHoursAgo = now.minus({ hours: 6 });
-    const startDate = sixHoursAgo.toFormat('yyyyMMdd');
-    const startHour = sixHoursAgo.toFormat('HH');
-
-    const objects = await bucket.list({
-      prefix: 'imgs/',
-      startAfter: `imgs/${startDate}/${startHour}`
-    });
-
-    // Filter for gis.png files from the last hour and get up to 12 images
-    const imageKeys = objects.objects
-      .map((obj: any) => obj.key)
-      .filter((key: string) => {
-        if (!key.endsWith('/gis.png')) return false;
-
-        // Extract date/time from path: imgs/20251003/0950/gis.png
-        const pathParts = key.split('/');
-        if (pathParts.length !== 4) return false;
-
-        const dateStr = pathParts[1]; // YYYYMMDD
-        const timeStr = pathParts[2]; // HHMM
-
-        // Parse as UTC timestamp using luxon
-        const imageTime = DateTime.fromFormat(
-          `${dateStr} ${timeStr}`,
-          'yyyyMMdd HHmm',
-          { zone: 'utc' }
-        );
-
-        if (!imageTime.isValid) return false;
-
-        return imageTime >= oneHourAgo && imageTime <= now;
-      })
-      .sort()
-      .slice(-12);
-
-    // Transform keys to full URLs
-    const images = imageKeys.map((key: string) => {
-      // Extract date/time from path: imgs/20251003/0950/gis.png
-      const pathParts = key.split('/');
-      const date = pathParts[1];
-      const time = pathParts[2];
-      const filename = pathParts[3];
-
-      return {
-        path: key,
-        url: `https://imgs.geshem.space/imgs/${date}/${time}/${filename}`,
-        date: date,
-        time: time
-      };
-    });
-
-    return new Response(JSON.stringify({
-      images: images,
-      count: images.length,
-      timestamp: DateTime.utc().toISO()
-    }), {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/json',
-        'Cache-Control': 'public, max-age=60, s-maxage=60'
+    const start = now.minus({ hours: 1 });
+    const prefix = archiveDate ? `imgs/${archiveDate}/` : 'imgs/';
+    const startAfter = archiveDate ? undefined : `imgs/${start.toFormat('yyyyMMdd/HHmm')}/`;
+    const keys: Record<RadarProduct, string[]> = { gis: [], composite: [] };
+    let cursor: string | undefined;
+    do {
+      const page = await bucket.list({ prefix, ...(cursor ? { cursor } : { startAfter }) });
+      for (const { key } of page.objects) {
+        const parts = key.match(/^imgs\/(\d{8})\/(\d{4})\/([^/]+)$/);
+        if (!parts) continue;
+        const [, date, time, filename] = parts;
+        const product = productFromFilename(filename);
+        if (!product) continue;
+        const timestamp = DateTime.fromFormat(`${date}/${time}`, 'yyyyMMdd/HHmm', { zone: 'utc' });
+        if (!timestamp.isValid || timestamp > now || (!archiveDate && timestamp < start)) continue;
+        keys[product].push(key);
       }
-    });
+      cursor = page.truncated ? page.cursor : undefined;
+    } while (cursor);
 
+    const images = (Object.keys(keys) as RadarProduct[]).flatMap(product => {
+      const sorted = keys[product].sort();
+      return (archiveDate ? sorted : sorted.slice(-12)).map(path => {
+        const [, date, time] = path.split('/');
+        return { path, url: `${IMAGES_BASE_URL}/${path}`, date, time, product };
+      });
+    }).sort((a, b) => a.path.localeCompare(b.path));
+
+    return Response.json({ images, count: images.length, timestamp: now.toISO() }, {
+      headers: { 'Cache-Control': 'public, max-age=60, s-maxage=60' }
+    });
   } catch (error) {
     console.error('Error fetching images:', error);
-    return new Response(JSON.stringify({
-      error: 'Failed to fetch images',
-      message: error instanceof Error ? error.message : 'Unknown error'
-    }), {
-      status: 500,
-      headers: {
-        'Content-Type': 'application/json'
-      }
-    });
+    return Response.json({ error: 'Failed to fetch images' }, { status: 500 });
   }
 };

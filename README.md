@@ -4,7 +4,9 @@
 
 An interactive rain radar clone running on Mapbox GL, see it live at: [https://geshem.space](https://geshem.space)
 
-Astro serves the site on Cloudflare Workers. A scheduled Worker downloads IMS radar frames into R2, and `/imgs/` lists recent frames.
+Astro serves the site on Cloudflare Workers. A scheduled Worker downloads IMS 4GIS and Composite frames into R2 as `imgs/YYYYMMDD/HHMM/gis.png` and `imgs/YYYYMMDD/HHMM/composite.gif` (UTC). `/imgs/` lists the last hour, up to 12 frames per product. `/imgs/?date=YYYYMMDD` lists stored frames for a UTC date.
+
+Use the sparkle icon to switch between 4GIS and Composite, and the calendar icon to pick a UTC date and open `/history/YYYYMMDD`. Each product uses its own bounds from the IMS viewer. Composite history is available only for dates with stored Composite frames; the scheduled Worker imports the current IMS feed, not older archives.
 
 ## Local development
 
