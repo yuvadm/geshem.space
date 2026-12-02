@@ -5,7 +5,7 @@ import { Slider } from "./Slider";
 import { DateTime } from "./Datetime";
 import { RadarControls } from "./RadarControls";
 import { PLAYBACK_HOURS } from "../config";
-import { RADAR_PRODUCTS, productFromFilename, type RadarProduct } from "../radar";
+import { RADAR_PRODUCTS, frameTimestamp, nearestFrameIndex, productFromFilename, type RadarProduct } from "../radar";
 
 interface GeshemProps {
   date?: string;
@@ -17,7 +17,8 @@ export function Geshem({ date }: GeshemProps) {
   const [paths, setPaths] = useState<string[]>([]);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [product, setProduct] = useState<RadarProduct>('gis');
-  const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  // Follow the active product by default, or keep a reference time across layer switches.
+  const [selection, setSelection] = useState<{ follow: RadarProduct } | { timestamp: number } | null>(null);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -27,9 +28,10 @@ export function Geshem({ date }: GeshemProps) {
 
   useEffect(() => {
     const controller = new AbortController();
+    const extended = new URLSearchParams(window.location.search).get('hours') === '3';
+    const endpoint = playback ? `/imgs/?date=${encodeURIComponent(playback)}` : extended ? '/imgs/?hours=3' : '/imgs/';
     const fetchImages = async () => {
       try {
-        const endpoint = playback ? `/imgs/?date=${encodeURIComponent(playback)}` : '/imgs/';
         const res = await fetch(endpoint, { signal: controller.signal });
         if (!res.ok) throw new Error(`Radar index returned ${res.status}`);
         const data = await res.json() as { images: { path: string }[] };
@@ -52,25 +54,33 @@ export function Geshem({ date }: GeshemProps) {
     };
   }, [playback]);
 
-  const images = useMemo(() => {
-    if (playback && product === 'gis') {
-      // Preserve the existing early-hours 4GIS archive playback.
-      return Array.from({ length: PLAYBACK_HOURS * 6 }, (_, index) => {
+  const frames = useMemo(() => {
+    const byProduct: Record<RadarProduct, string[]> = { gis: [], composite: [] };
+    for (const path of paths) {
+      const [, day, , filename] = path.split('/');
+      const frameProduct = productFromFilename(filename);
+      if (frameProduct && (!playback || day === playback)) byProduct[frameProduct].push(path);
+    }
+    byProduct.gis.sort();
+    byProduct.composite.sort();
+
+    if (playback && !byProduct.gis.length) {
+      // Preserve playback for legacy 4GIS archives that aren't listed in the index.
+      byProduct.gis = Array.from({ length: PLAYBACK_HOURS * 6 }, (_, index) => {
         const hour = String(Math.floor(index / 6)).padStart(2, '0');
         const minute = String(index % 6 * 10).padStart(2, '0');
         return `imgs/${playback}/${hour}${minute}/${RADAR_PRODUCTS.gis.filename}`;
       });
     }
+    return byProduct;
+  }, [paths, playback]);
 
-    return paths.filter(path => {
-      const [, day, , filename] = path.split('/');
-      return productFromFilename(filename) === product && (!playback || day === playback);
-    });
-  }, [paths, playback, product]);
-
+  const images = frames[product];
   const latest = Math.max(0, images.length - 1);
-  // null follows the newest frame; otherwise keep the selection as the list rolls.
-  const slider = selectedImage === null ? latest : Math.max(0, images.indexOf(selectedImage));
+  const referenceFrame = selection && 'follow' in selection ? frames[selection.follow].at(-1) : undefined;
+  const targetTime = selection && 'timestamp' in selection ? selection.timestamp
+    : referenceFrame ? frameTimestamp(referenceFrame) : undefined;
+  const slider = targetTime === undefined ? latest : nearestFrameIndex(images, targetTime);
 
   return (
     <>
@@ -82,8 +92,8 @@ export function Geshem({ date }: GeshemProps) {
           playback={playback}
           onProductChange={next => {
             if (next === product) return;
+            if (images.length) setSelection(current => current ?? { follow: product });
             setProduct(next);
-            setSelectedImage(null);
           }}
         />
         {!images.length && (
@@ -97,7 +107,7 @@ export function Geshem({ date }: GeshemProps) {
         <Slider
           slider={slider}
           max={latest}
-          setSlider={index => setSelectedImage(index === latest ? null : images[index] ?? null)}
+          setSlider={index => setSelection(index === latest ? null : { timestamp: frameTimestamp(images[index]) })}
         />
       )}
     </>

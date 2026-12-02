@@ -9,6 +9,7 @@ export const prerender = false;
 export const GET: APIRoute = async ({ locals, url }) => {
   try {
     const archiveDate = url.searchParams.get('date');
+    const liveHours = url.searchParams.get('hours') === '3' ? 3 : 1;
     if (archiveDate !== null && (!/^\d{8}$/.test(archiveDate) ||
       !DateTime.fromFormat(archiveDate, 'yyyyMMdd', { zone: 'utc' }).isValid)) {
       return Response.json({ error: 'Expected a UTC date in YYYYMMDD format' }, { status: 400 });
@@ -17,6 +18,7 @@ export const GET: APIRoute = async ({ locals, url }) => {
     if (import.meta.env.DEV && import.meta.env.MODE === 'live-radar') {
       const upstreamUrl = new URL('https://geshem.space/imgs/');
       if (archiveDate) upstreamUrl.searchParams.set('date', archiveDate);
+      else if (liveHours === 3) upstreamUrl.searchParams.set('hours', '3');
       const upstream = await fetch(upstreamUrl);
       if (!upstream.ok) {
         return Response.json({ images: [], error: 'Live radar index unavailable' }, { status: 502 });
@@ -30,7 +32,7 @@ export const GET: APIRoute = async ({ locals, url }) => {
     if (!bucket) return new Response('R2 bucket not configured', { status: 500 });
 
     const now = DateTime.utc();
-    const start = now.minus({ hours: 1 });
+    const start = now.minus({ hours: liveHours });
     const prefix = archiveDate ? `imgs/${archiveDate}/` : 'imgs/';
     const startAfter = archiveDate ? undefined : `imgs/${start.toFormat('yyyyMMdd/HHmm')}/`;
     const keys: Record<RadarProduct, string[]> = { gis: [], composite: [] };
@@ -52,7 +54,7 @@ export const GET: APIRoute = async ({ locals, url }) => {
 
     const images = (Object.keys(keys) as RadarProduct[]).flatMap(product => {
       const sorted = keys[product].sort();
-      return (archiveDate ? sorted : sorted.slice(-12)).map(path => {
+      return sorted.map(path => {
         const [, date, time] = path.split('/');
         return { path, url: `${IMAGES_BASE_URL}/${path}`, date, time, product };
       });
